@@ -10,14 +10,6 @@ import (
 )
 
 func Transfer(ctx context.Context, pool *pgxpool.Pool, fromID int, toID int, amount int64) error {
-	if amount <= 0 {
-		return errors.New("amount must be greater than zero")
-
-	}
-
-	if fromID == toID {
-		return errors.New("source and destination accounts must be different")
-	}
 
 	tx, err := pool.Begin(ctx)
 
@@ -28,7 +20,29 @@ func Transfer(ctx context.Context, pool *pgxpool.Pool, fromID int, toID int, amo
 	//rollback either case to ensure atomicity
 	defer tx.Rollback(ctx)
 
-	var balance int64
+	if err := transferWithinTx(ctx, tx, fromID, toID, amount); err != nil {
+		return err
+	}
+
+	//commit the transaction
+
+	return tx.Commit(ctx)
+}
+
+func transferWithinTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	fromID, toID int,
+	amount int64,
+) error {
+
+	if amount <= 0 {
+		return errors.New("amount must be greater than zero")
+	}
+
+	if fromID == toID {
+		return errors.New("sender and receiver cannot be the same account")
+	}
 
 	firstID, secondID := fromID, toID
 
@@ -41,7 +55,7 @@ func Transfer(ctx context.Context, pool *pgxpool.Pool, fromID int, toID int, amo
 	for _, id := range []int{firstID, secondID} {
 		var balance int64
 
-		err = tx.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
         SELECT balance
         FROM accounts
         WHERE id = $1
@@ -59,7 +73,7 @@ func Transfer(ctx context.Context, pool *pgxpool.Pool, fromID int, toID int, amo
 		balances[id] = balance
 	}
 
-	balance = balances[fromID]
+	balance := balances[fromID]
 
 	//check if balance is not less than amount
 	if balance < amount {
@@ -67,7 +81,7 @@ func Transfer(ctx context.Context, pool *pgxpool.Pool, fromID int, toID int, amo
 	}
 
 	//deduct user A account
-	_, err = tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
     UPDATE accounts
     SET balance = balance - $1
     WHERE id = $2
@@ -91,8 +105,5 @@ func Transfer(ctx context.Context, pool *pgxpool.Pool, fromID int, toID int, amo
 	if tag.RowsAffected() != 1 {
 		return ErrAccountNotFound
 	}
-
-	//commit the transaction
-
-	return tx.Commit(ctx)
+	return nil
 }
