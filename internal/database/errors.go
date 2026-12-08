@@ -16,7 +16,7 @@ var (
 	ErrInsufficientFunds        = errors.New("insufficient funds")
 )
 
-func classifyError(err error) error {
+func ClassifyError(err error) error {
 	var pgErr *pgconn.PgError
 
 	if !errors.As(err, &pgErr) {

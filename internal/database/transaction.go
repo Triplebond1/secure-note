@@ -88,7 +88,7 @@ func transferWithinTx(
 `, amount, fromID)
 
 	if err != nil {
-		return classifyError(fmt.Errorf("failed to debit sender: %w", err))
+		return ClassifyError(fmt.Errorf("failed to debit sender: %w", err))
 	}
 
 	//credit user B account
@@ -99,7 +99,7 @@ func transferWithinTx(
 `, amount, toID)
 
 	if err != nil {
-		return classifyError(fmt.Errorf("failed to credit receiver: %w", err))
+		return ClassifyError(fmt.Errorf("failed to credit receiver: %w", err))
 	}
 
 	if tag.RowsAffected() != 1 {

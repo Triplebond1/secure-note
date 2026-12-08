@@ -104,7 +104,7 @@ func TestTransaction(t *testing.T) {
 		// 	fmt.Println("Constraint:", pgErr.ConstraintName)
 		// }
 
-		err := classifyError(erro)
+		err := ClassifyError(erro)
 
 		if errors.Is(err, ErrDuplicateRecord) {
 			fmt.Println("duplicate record:", err)
@@ -117,7 +117,7 @@ func TestTransaction(t *testing.T) {
 `)
 
 	if ero != nil {
-		err := classifyError(ero)
+		err := ClassifyError(ero)
 
 		if errors.Is(err, ErrForeignKeyViolation) {
 			fmt.Println("foreign key does not exist:", err)
@@ -130,7 +130,7 @@ func TestTransaction(t *testing.T) {
     	WHERE id = 1`)
 
 	if erri != nil {
-		err := classifyError(erri)
+		err := ClassifyError(erri)
 
 		if errors.Is(err, ErrCheckConstraintViolation) {
 			fmt.Println("check constraint violation:", err)
@@ -142,7 +142,7 @@ func TestTransaction(t *testing.T) {
 VALUES (NULL, 500000)`)
 
 	if err2 != nil {
-		err := classifyError(err2)
+		err := ClassifyError(err2)
 
 		if errors.Is(err, ErrNotNullViolation) {
 			fmt.Println("owner can ot be null:", err)

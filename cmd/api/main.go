@@ -8,7 +8,10 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Triplebond1/secure-notes/internal/auth"
@@ -100,6 +103,15 @@ func notesHandler(w http.ResponseWriter, r *http.Request) {
 // 	}
 // }
 
+// func slowHandler(w http.ResponseWriter, r *http.Request) {
+// 	log.Println("Slow request started")
+
+// 	time.Sleep(15 * time.Second)
+
+// 	w.Write([]byte("Request completed"))
+// 	log.Println("Slow request finished")
+// }
+
 func main() {
 	secret := []byte("12345678901234567890123456789012")
 
@@ -109,10 +121,12 @@ func main() {
 	mux.HandleFunc("/notes/", notesHandler)
 	mux.HandleFunc("POST /register", registerUser)
 	mux.HandleFunc("POST /login", loginUser)
+	//mux.HandleFunc("/slow", slowHandler)
 	mux.Handle("GET /notes", protected(secret, listNotes))
 	mux.Handle("POST /notes", protected(secret, createNote))
 
 	handler := loggingMiddleware(authMiddleware(mux))
+	//handler := loggingMiddleware(mux)
 
 	if err := godotenv.Load(); err != nil {
 		log.Fatalf("Error loading .env file: %v", err)
@@ -123,10 +137,13 @@ func main() {
 		log.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	dbCtx, dbCancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer dbCancel()
 
-	pool, err := database.NewPostgresPool(ctx, cfg.DatabaseURL)
+	pool, err := database.NewPostgresPool(dbCtx, cfg.DatabaseURL)
 	if err != nil {
 		log.Fatal("Failed to connect to PostgreSQL: ", err)
 	}
@@ -135,10 +152,67 @@ func main() {
 	addr := ":" + cfg.Port
 	fmt.Println("Server running on port", addr)
 
-	errr := http.ListenAndServe(addr, handler)
-	if errr != nil {
-		log.Fatal(errr)
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
+
+	// 1. Listen for termination signals.
+	shutdownCtx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
+	// 2. Start the HTTP server independently.
+	serverErr := make(chan error, 1)
+
+	go func() {
+		serverErr <- server.ListenAndServe()
+	}()
+
+	// 3. Wait for either a shutdown signal or a server error.
+	select {
+	case <-shutdownCtx.Done():
+		log.Println("Shutdown signal received")
+
+	case err := <-serverErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("HTTP server failed: %v", err)
+		}
+		return
+	}
+
+	// 4. Give active requests 10 seconds to finish.
+	shutdownDeadlineCtx, cancel := context.WithTimeout(
+		context.Background(),
+		10*time.Second,
+	)
+	defer cancel()
+
+	// 5. Attempt graceful shutdown.
+	if err := server.Shutdown(shutdownDeadlineCtx); err != nil {
+		log.Printf("Graceful shutdown failed: %v", err)
+
+		// 6. Force-close connections if graceful shutdown fails.
+		if err := server.Close(); err != nil {
+			log.Printf("Forced shutdown failed: %v", err)
+		}
+	}
+
+	// 7. Collect the result from ListenAndServe.
+	if err := <-serverErr; err != nil &&
+		!errors.Is(err, http.ErrServerClosed) {
+		log.Printf("HTTP server error: %v", err)
+	}
+
+	log.Println("Server stopped")
 }
 
 //func main() {

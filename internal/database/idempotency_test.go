@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/joho/godotenv"
 )
 
@@ -262,4 +264,85 @@ func TestConcurrentIdempotentTransfer(t *testing.T) {
 	}
 }
 
-func TestIdempotentTransferRollback(t *testing.T) {}
+func TestIdempotentTransferRollback(t *testing.T) {
+	if err := godotenv.Load("../../.env"); err != nil {
+		t.Fatalf("failed to load .env: %v", err)
+
+	}
+
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		t.Fatal("DATABASE_URL is required")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := NewPostgresPool(ctx, databaseURL)
+	if err != nil {
+		t.Fatalf("failed to create postgres pool: %v", err)
+	}
+	defer pool.Close()
+
+	var balanceBefore int64
+	var balanceAfter int64
+
+	err = pool.QueryRow(ctx, `
+    SELECT balance
+    FROM accounts
+    WHERE id = $1
+`, 1).Scan(&balanceBefore)
+
+	if err != nil {
+		t.Fatalf("failed to retrieve initial balance: %v", err)
+	}
+
+	idempotentKey := fmt.Sprintf("test-%d", time.Now().UnixNano())
+
+	//first transfer
+	result, err1 := IdempotentTransfer(ctx, pool, idempotentKey, 1, 2, 2000000000)
+
+	if !errors.Is(err1, ErrInsufficientFunds) {
+		t.Fatalf("expected ErrInsufficientFunds, got: %v", err1)
+	}
+
+	if result.Status == "completed" {
+		t.Fatalf("expected the transfer to not complete and roll back: %v", err1)
+	}
+
+	var storedHash string
+	var status string
+
+	err = pool.QueryRow(ctx, `
+    SELECT request_hash, status
+    FROM idempotency_keys
+    WHERE idempotency_key = $1
+`, idempotentKey).Scan(
+		&storedHash,
+		&status,
+	)
+
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("expected idempotency record not to exist, got: %v", err)
+	}
+
+	err = pool.QueryRow(ctx, `
+    SELECT balance
+    FROM accounts
+    WHERE id = $1
+`, 1).Scan(&balanceAfter)
+
+	if err != nil {
+		t.Fatalf("failed to retrieve final balance: %v", err)
+	}
+
+	fmt.Printf("\n balance before:%v and balance after:%v", balanceBefore, balanceAfter)
+
+	if balanceAfter != balanceBefore {
+		t.Errorf(
+			"expected balance %d, got %d",
+			balanceBefore,
+			balanceAfter,
+		)
+	}
+
+}
