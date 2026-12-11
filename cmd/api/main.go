@@ -16,6 +16,7 @@ import (
 
 	"github.com/Triplebond1/secure-notes/internal/auth"
 	"github.com/Triplebond1/secure-notes/internal/config"
+	"github.com/Triplebond1/secure-notes/internal/users"
 	"github.com/joho/godotenv"
 
 	"github.com/Triplebond1/secure-notes/internal/database"
@@ -113,20 +114,6 @@ func notesHandler(w http.ResponseWriter, r *http.Request) {
 // }
 
 func main() {
-	secret := []byte("12345678901234567890123456789012")
-
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("/", homeHandler)
-	mux.HandleFunc("/notes/", notesHandler)
-	mux.HandleFunc("POST /register", registerUser)
-	mux.HandleFunc("POST /login", loginUser)
-	//mux.HandleFunc("/slow", slowHandler)
-	mux.Handle("GET /notes", protected(secret, listNotes))
-	mux.Handle("POST /notes", protected(secret, createNote))
-
-	handler := loggingMiddleware(authMiddleware(mux))
-	//handler := loggingMiddleware(mux)
 
 	if err := godotenv.Load(); err != nil {
 		log.Fatalf("Error loading .env file: %v", err)
@@ -148,6 +135,27 @@ func main() {
 		log.Fatal("Failed to connect to PostgreSQL: ", err)
 	}
 	defer pool.Close()
+
+	userRepo := users.NewPostgresRepository(pool)
+	userService := users.NewService(userRepo)
+	userHandler := users.NewHandler(userService, []byte(cfg.JWTSecret))
+
+	secret := []byte(cfg.JWTSecret)
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/", homeHandler)
+	mux.HandleFunc("/notes/", notesHandler)
+	// mux.HandleFunc("POST /register", registerUser)
+	mux.HandleFunc("POST /register", userHandler.Register)
+	// mux.HandleFunc("POST /login", loginUser)
+	mux.HandleFunc("POST /login", userHandler.Login)
+	//mux.HandleFunc("/slow", slowHandler)
+	mux.Handle("GET /notes", protected(secret, listNotes))
+	mux.Handle("POST /notes", protected(secret, createNote))
+
+	//handler := loggingMiddleware(authMiddleware(mux))
+	handler := loggingMiddleware(mux)
 
 	addr := ":" + cfg.Port
 	fmt.Println("Server running on port", addr)

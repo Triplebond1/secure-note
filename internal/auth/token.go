@@ -1,7 +1,7 @@
 package auth
 
 func GenerateToken() string {
-	if !validatePassword("mypassword123") {
+	if !ValidatePassword("mypassword123") {
 		return ""
 	}
 
