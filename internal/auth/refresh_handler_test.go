@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -42,7 +43,9 @@ func TestRefreshHandler_MissingCookie(t *testing.T) {
 func TestRefreshHandler_Success(t *testing.T) {
 	mockService := &MockRefreshService{
 		ReplacementToken: "new_refresh_token",
+		AccessToken:      "new_access_token",
 	}
+
 	handler := NewRefreshHandler(mockService)
 
 	req := httptest.NewRequest(http.MethodPost, "/refresh", nil)
@@ -53,6 +56,21 @@ func TestRefreshHandler_Success(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	handler.Refresh(rec, req)
+
+	// if rec.Body.String() != "{\"access_token\":\"new_access_token\"}\n" {
+	// 	t.Fatalf("unexpected response body: %s", rec.Body.String())
+	// }
+
+	var response map[string]string
+
+	if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+
+	if response["access_token"] != "new_access_token" {
+		t.Fatalf("expected new_access_token, got %q",
+			response["access_token"])
+	}
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d",
@@ -142,4 +160,4 @@ func TestRefreshHandler_RefreshFailed(t *testing.T) {
 	}
 }
 
-//go test ./internal/auth -run TestRefreshHandler_RefreshFailed -v
+//go test ./internal/auth -run TestRefreshHandler_Success -v

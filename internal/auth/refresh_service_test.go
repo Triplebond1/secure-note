@@ -28,6 +28,18 @@ func (m *MockRefreshTokenRepository) Rotate(
 	return 0, m.ReturnError
 }
 
+func (m *MockRefreshTokenRepository) CreateSession(
+	ctx context.Context,
+	userID int64,
+	deviceName string,
+	userAgent string,
+	ipAddress string,
+	tokenHash string,
+) error {
+	m.ReceivedTokenHash = tokenHash
+	return m.ReturnError
+}
+
 func TestRefreshService_Refresh(t *testing.T) {
 	mockRepo := &MockRefreshTokenRepository{}
 

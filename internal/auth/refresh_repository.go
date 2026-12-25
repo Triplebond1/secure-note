@@ -27,6 +27,15 @@ type RefreshTokenRepository interface {
 		ctx context.Context,
 		tokenHash string,
 		replacementHash string) (int64, error)
+
+	CreateSession(
+		ctx context.Context,
+		userID int64,
+		deviceName string,
+		userAgent string,
+		ipAddress string,
+		tokenHash string,
+	) error
 }
 
 type PostgresRefreshTokenRepository struct {
@@ -202,4 +211,58 @@ func (r *PostgresRefreshTokenRepository) Rotate(
 	}
 
 	return record.UserID, nil
+}
+
+func (r *PostgresRefreshTokenRepository) CreateSession(
+	ctx context.Context,
+	userID int64,
+	deviceName string,
+	userAgent string,
+	ipAddress string,
+	tokenHash string,
+) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	expiresAt := time.Now().Add(30 * 24 * time.Hour)
+
+	var sessionID int64
+
+	err = tx.QueryRow(
+		ctx,
+		`INSERT INTO sessions (user_id, device_name, user_agent, ip_address, expires_at)
+		 VALUES ($1, $2, $3, $4, $5)
+		 RETURNING id`,
+		userID,
+		deviceName,
+		userAgent,
+		ipAddress,
+		expiresAt,
+	).Scan(&sessionID)
+
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.Exec(
+		ctx,
+		`INSERT INTO refresh_tokens (session_id, token_hash, expires_at)
+		 VALUES ($1, $2, $3)`,
+		sessionID,
+		tokenHash,
+		expiresAt,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+
+	return nil
 }

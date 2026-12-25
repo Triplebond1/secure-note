@@ -9,15 +9,17 @@ import (
 )
 
 type Config struct {
-	JWTSecret   string
-	DatabaseURL string
-	Port        string
+	JWTSecret       string
+	DatabaseURL     string
+	DatabaseUrlTest string
+	Port            string
 }
 
 func Load() (Config, error) {
 
 	secret, exists := os.LookupEnv("JWT_SECRET")
 	DATABASE_URL, ok := os.LookupEnv("DATABASE_URL")
+	DATABASE_URL_TEST, ok := os.LookupEnv("DATABASE_URL_TEST")
 	port := os.Getenv("PORT")
 
 	if port == "" {
@@ -40,16 +42,27 @@ func Load() (Config, error) {
 		return Config{}, errors.New("DATABASE_URL is required")
 	}
 
+	if !ok || DATABASE_URL_TEST == "" {
+		return Config{}, errors.New("DATABASE_URL_TEST is required")
+	}
+
 	err := validateDatabaseURL(DATABASE_URL)
 
 	if err != nil {
 		return Config{}, err
 	}
 
+	err = validateDatabaseURL(DATABASE_URL_TEST)
+
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
-		JWTSecret:   secret,
-		DatabaseURL: DATABASE_URL,
-		Port:        port,
+		JWTSecret:       secret,
+		DatabaseURL:     DATABASE_URL,
+		DatabaseUrlTest: DATABASE_URL_TEST,
+		Port:            port,
 	}, nil
 }
 

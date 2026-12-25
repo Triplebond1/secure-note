@@ -57,3 +57,34 @@ func (s *RefreshService) Refresh(ctx context.Context, token string) (RefreshResu
 		RefreshToken: replacementToken,
 	}, nil
 }
+
+func (s *RefreshService) CreateSession(
+	ctx context.Context,
+	userID int64,
+	deviceName string,
+	userAgent string,
+	ipAddress string,
+) (string, error) {
+
+	token, err := GenerateRefreshToken()
+	if err != nil {
+		return "", err
+	}
+
+	tokenHash := HashRefreshToken(token)
+
+	err = s.repo.CreateSession(
+		ctx,
+		userID,
+		deviceName,
+		userAgent,
+		ipAddress,
+		tokenHash,
+	)
+
+	if err != nil {
+		return "", err
+	}
+
+	return token, nil
+}
