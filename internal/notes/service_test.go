@@ -15,6 +15,8 @@ type fakeNoteRepository struct {
 	createErr  error
 	getErr     error
 	getByIDErr error
+	updateErr  error
+	deleteErr  error
 }
 
 func (f *fakeNoteRepository) GetAllNotes(
@@ -51,6 +53,38 @@ func (f *fakeNoteRepository) GetNoteByID(
 
 	return f.note, nil
 }
+
+func (f *fakeNoteRepository) UpdateNote(
+	ctx context.Context,
+	noteID, userID int64,
+	title, content string,
+) (Note, error) {
+	if f.updateErr != nil {
+		return Note{}, f.updateErr
+	}
+
+	return Note{
+		ID:      noteID,
+		UserID:  userID,
+		Title:   title,
+		Content: content,
+	}, nil
+}
+
+func (f *fakeNoteRepository) DeleteNote(
+	ctx context.Context,
+	noteID, userID int64,
+) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+
+	return nil
+}
+
+//////////////////////////////////
+//CREATE NOTE TEST
+/////////////////////////////////
 
 func TestCreateNote_EmptyTitle(t *testing.T) {
 	repo := &fakeNoteRepository{}
@@ -178,6 +212,10 @@ func TestCreateNote_RepositoryError(t *testing.T) {
 	}
 }
 
+///////////////////////////////////
+//GET ALL NOTE TEST
+//////////////////////////////////
+
 func TestGetAllNotes_Success(t *testing.T) {
 	expectedNotes := []Note{
 		{ID: 1, UserID: 1, Title: "First", Content: "First content"},
@@ -232,11 +270,9 @@ func TestGetAllNotes_RepositoryError(t *testing.T) {
 
 //go test ./internal/notes -run TestCreateNote_EmptyTitle -v
 
-// 1. Successful retrieval.
-// 2. Invalid note ID.
-// 3. Invalid user ID.
-// 4. Note not found (pgx.ErrNoRows).
-// 5. Internal repository error, preserving the original error with errors.Is.
+/////////////////////////////////
+//UPDATE BY ID TEST
+////////////////////////////////
 
 func TestGetNoteByID_Success(t *testing.T) {
 	repo := &fakeNoteRepository{
@@ -322,6 +358,187 @@ func TestGetNoteByID_RepositoryError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected repository error, got nil")
 	}
+
+	if !errors.Is(err, expectedErr) {
+		t.Fatalf("expected wrapped repository error, got %v", err)
+	}
+}
+
+///////////////////////////////
+// UPDATE TEST
+///////////////////////////////
+
+func TestUpdateNote_Success(t *testing.T) {
+	repo := &fakeNoteRepository{}
+	service := NewNoteService(repo)
+
+	note, err := service.UpdateNote(
+		context.Background(), 1, 1, "Updated title", "Updated content",
+	)
+
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+
+	if note.ID != 1 || note.UserID != 1 {
+		t.Fatalf("unexpected note IDs: %+v", note)
+	}
+
+	if note.Title != "Updated title" || note.Content != "Updated content" {
+		t.Fatalf("unexpected note content: %+v", note)
+	}
+}
+
+func TestUpdateNote_InvalidNoteID(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	_, err := service.UpdateNote(context.Background(), 0, 1, "Title", "Content")
+
+	if !errors.Is(err, ErrInvalidNoteID) {
+		t.Fatalf("expected ErrInvalidNoteID, got %v", err)
+	}
+}
+
+func TestUpdateNote_InvalidUserID(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	_, err := service.UpdateNote(context.Background(), 1, 0, "Title", "Content")
+
+	if !errors.Is(err, ErrInvalidUserID) {
+		t.Fatalf("expected ErrInvalidUserID, got %v", err)
+	}
+}
+
+func TestUpdateNote_EmptyTitle(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	_, err := service.UpdateNote(context.Background(), 1, 1, "   ", "Content")
+
+	if !errors.Is(err, ErrInvalidTitle) {
+		t.Fatalf("expected ErrInvalidTitle, got %v", err)
+	}
+}
+
+func TestUpdateNote_TitleTooLong(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	title := strings.Repeat("a", 201)
+
+	_, err := service.UpdateNote(context.Background(), 1, 1, title, "Content")
+
+	if !errors.Is(err, ErrInvalidTitle) {
+		t.Fatalf("expected ErrInvalidTitle, got %v", err)
+	}
+}
+
+func TestUpdateNote_EmptyContent(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	_, err := service.UpdateNote(context.Background(), 1, 1, "Title", "   ")
+
+	if !errors.Is(err, ErrInvalidContent) {
+		t.Fatalf("expected ErrInvalidContent, got %v", err)
+	}
+}
+
+func TestUpdateNote_ContentTooLong(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	content := strings.Repeat("a", 50001)
+
+	_, err := service.UpdateNote(context.Background(), 1, 1, "Title", content)
+
+	if !errors.Is(err, ErrInvalidContent) {
+		t.Fatalf("expected ErrInvalidContent, got %v", err)
+	}
+}
+
+func TestUpdateNote_NotFound(t *testing.T) {
+	repo := &fakeNoteRepository{
+		updateErr: pgx.ErrNoRows,
+	}
+
+	service := NewNoteService(repo)
+
+	_, err := service.UpdateNote(context.Background(), 1, 1, "Title", "Content")
+
+	if !errors.Is(err, ErrNoteNotFound) {
+		t.Fatalf("expected ErrNoteNotFound, got %v", err)
+	}
+}
+
+func TestUpdateNote_RepositoryError(t *testing.T) {
+	expectedErr := errors.New("database connection failed")
+
+	repo := &fakeNoteRepository{
+		updateErr: expectedErr,
+	}
+
+	service := NewNoteService(repo)
+
+	_, err := service.UpdateNote(context.Background(), 1, 1, "Title", "Content")
+
+	if !errors.Is(err, expectedErr) {
+		t.Fatalf("expected wrapped repository error, got %v", err)
+	}
+}
+
+//////////////////////////////////
+//DELETE TEST
+/////////////////////////////////
+
+func TestDeleteNote_Success(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	err := service.DeleteNote(context.Background(), 1, 1)
+
+	if err != nil {
+		t.Fatalf("expected successful deletion, got %v", err)
+	}
+}
+
+func TestDeleteNote_InvalidNoteID(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	err := service.DeleteNote(context.Background(), 0, 1)
+
+	if !errors.Is(err, ErrInvalidNoteID) {
+		t.Fatalf("expected ErrInvalidNoteID, got %v", err)
+	}
+}
+
+func TestDeleteNote_InvalidUserID(t *testing.T) {
+	service := NewNoteService(&fakeNoteRepository{})
+
+	err := service.DeleteNote(context.Background(), 1, 0)
+
+	if !errors.Is(err, ErrInvalidUserID) {
+		t.Fatalf("expected ErrInvalidUserID, got %v", err)
+	}
+}
+
+func TestDeleteNote_NotFound(t *testing.T) {
+	repo := &fakeNoteRepository{
+		deleteErr: pgx.ErrNoRows,
+	}
+	service := NewNoteService(repo)
+
+	err := service.DeleteNote(context.Background(), 1, 1)
+
+	if !errors.Is(err, ErrNoteNotFound) {
+		t.Fatalf("expected ErrNoteNotFound, got %v", err)
+	}
+}
+
+func TestDeleteNote_RepositoryError(t *testing.T) {
+	expectedErr := errors.New("database connection failed")
+
+	repo := &fakeNoteRepository{
+		deleteErr: expectedErr,
+	}
+	service := NewNoteService(repo)
+
+	err := service.DeleteNote(context.Background(), 1, 1)
 
 	if !errors.Is(err, expectedErr) {
 		t.Fatalf("expected wrapped repository error, got %v", err)

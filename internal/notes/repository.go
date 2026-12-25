@@ -12,4 +12,15 @@ type NoteRepository interface {
 	) (Note, error)
 
 	GetNoteByID(ctx context.Context, noteID, userID int64) (Note, error)
+
+	UpdateNote(
+		ctx context.Context,
+		noteID, userID int64,
+		title, content string,
+	) (Note, error)
+
+	DeleteNote(
+		ctx context.Context,
+		noteID, userID int64,
+	) error
 }

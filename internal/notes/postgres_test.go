@@ -2,12 +2,15 @@ package notes
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/Triplebond1/secure-notes/internal/auth"
 	"github.com/Triplebond1/secure-notes/internal/config"
 	"github.com/Triplebond1/secure-notes/internal/database"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
@@ -333,8 +336,8 @@ func TestCreateNoteIntegration(t *testing.T) {
 
 	repo := NewPostgresNoteRepository(pool)
 
-	var title = "knoffjfoejfiofje"
-	var content = "ldjkjdhvisdjfkdp'a"
+	var title = "A title"
+	var content = "some content"
 
 	note, err := repo.CreateNote(ctx, userID, title, content)
 
@@ -368,6 +371,344 @@ func TestCreateNoteIntegration(t *testing.T) {
 
 	if note.UpdatedAt.Before(note.CreatedAt) {
 		t.Fatal("UpdatedAt should not be before CreatedAt")
+	}
+}
+
+func TestDeleteNoteIntegration(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	t.Cleanup(func() {
+
+		_, err := pool.Exec(
+			context.Background(),
+			`DELETE FROM users WHERE id = $1`,
+			userID,
+		)
+
+		if err != nil {
+			t.Errorf("failed to clean up test user: %v", err)
+		}
+
+		cancel()
+
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	var title = "A title"
+	var content = "some content"
+
+	note, err := repo.CreateNote(ctx, userID, title, content)
+
+	if err != nil {
+		t.Fatalf("unable to create note: %v", err)
+	}
+
+	err = repo.DeleteNote(ctx, note.ID, userID)
+
+	if err != nil {
+		t.Fatalf("unable to delete note: %v", err)
+	}
+
+	_, err = repo.GetNoteByID(ctx, note.ID, userID)
+
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("note should note exist again: %v", err)
+	}
+
+}
+
+func TestDeleteNoteByAnotherUserIntegration(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	password := "password123"
+
+	passwordHash, err := auth.HashPassword(password)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var userID2 int64
+
+	err = pool.QueryRow(
+		context.Background(),
+		`INSERT INTO users (email, password_hash)
+	 VALUES ($1, $2)
+	 RETURNING id`,
+		"note-integration-test4@example.com",
+		passwordHash,
+	).Scan(&userID2)
+
+	if err != nil {
+		t.Fatalf("failed to create test user: %v", err)
+	}
+
+	t.Cleanup(func() {
+
+		_, err := pool.Exec(
+			context.Background(),
+			`DELETE FROM users WHERE id = $1`,
+			userID,
+		)
+
+		if err != nil {
+			t.Errorf("failed to clean up test user: %v", err)
+		}
+
+		_, err = pool.Exec(
+			context.Background(),
+			`DELETE FROM users WHERE id = $1`,
+			userID2,
+		)
+
+		if err != nil {
+			t.Errorf("failed to clean up test user2: %v", err)
+		}
+
+		cancel()
+
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	var title = "A title"
+	var content = "some content"
+
+	note, err := repo.CreateNote(ctx, userID, title, content)
+
+	if err != nil {
+		t.Fatalf("unable to create note: %v", err)
+	}
+
+	err = repo.DeleteNote(ctx, note.ID, userID2)
+
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("note should note exist again for user2: %v", err)
+	}
+
+	_, err = repo.GetNoteByID(ctx, note.ID, userID)
+
+	if err != nil {
+		t.Fatalf("note should exist for user1: %v", err)
+	}
+
+}
+
+func TestDeleteNoteThatDoesNotExistIntegration(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	t.Cleanup(func() {
+
+		_, err := pool.Exec(
+			context.Background(),
+			`DELETE FROM users WHERE id = $1`,
+			userID,
+		)
+
+		if err != nil {
+			t.Errorf("failed to clean up test user: %v", err)
+		}
+
+		cancel()
+
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	err := repo.DeleteNote(ctx, 99999999999999999, userID)
+
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("note should note exist: %v", err)
+	}
+
+}
+
+func TestUpdateNoteIntegration(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		defer cleanupCancel()
+
+		_, err := pool.Exec(
+			cleanupCtx,
+			`DELETE FROM users WHERE id = $1`,
+			userID,
+		)
+		if err != nil {
+			t.Errorf("failed to clean up test user: %v", err)
+		}
+
+		cancel()
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	note, err := repo.CreateNote(
+		ctx,
+		userID,
+		"Original title",
+		"Original content",
+	)
+	if err != nil {
+		t.Fatalf("failed to create note: %v", err)
+	}
+
+	updatedNote, err := repo.UpdateNote(
+		ctx,
+		note.ID,
+		userID,
+		"Updated title",
+		"Updated content",
+	)
+	if err != nil {
+		t.Fatalf("failed to update note: %v", err)
+	}
+
+	if updatedNote.Title != "Updated title" {
+		t.Errorf("expected updated title, got %q", updatedNote.Title)
+	}
+
+	if updatedNote.Content != "Updated content" {
+		t.Errorf("expected updated content, got %q", updatedNote.Content)
+	}
+
+	if !updatedNote.UpdatedAt.After(note.UpdatedAt) {
+		t.Errorf(
+			"expected updated_at to change: before=%v after=%v",
+			note.UpdatedAt,
+			updatedNote.UpdatedAt,
+		)
+	}
+}
+
+func TestUpdateNoteByAnotherUserIntegration(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	passwordHash, err := auth.HashPassword("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var userID2 int64
+
+	err = pool.QueryRow(
+		context.Background(),
+		`INSERT INTO users (email, password_hash)
+		 VALUES ($1, $2)
+		 RETURNING id`,
+		fmt.Sprintf("note-update-%d@example.com", time.Now().UnixNano()),
+		passwordHash,
+	).Scan(&userID2)
+
+	if err != nil {
+		t.Fatalf("failed to create second user: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		defer cleanupCancel()
+
+		_, err := pool.Exec(cleanupCtx,
+			`DELETE FROM users WHERE id = $1`, userID)
+		if err != nil {
+			t.Errorf("failed to clean up first user: %v", err)
+		}
+
+		_, err = pool.Exec(cleanupCtx,
+			`DELETE FROM users WHERE id = $1`, userID2)
+		if err != nil {
+			t.Errorf("failed to clean up second user: %v", err)
+		}
+
+		cancel()
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	note, err := repo.CreateNote(
+		ctx,
+		userID,
+		"Original title",
+		"Original content",
+	)
+	if err != nil {
+		t.Fatalf("failed to create note: %v", err)
+	}
+
+	_, err = repo.UpdateNote(
+		ctx,
+		note.ID,
+		userID2,
+		"Hacked title",
+		"Hacked content",
+	)
+
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("expected pgx.ErrNoRows, got %v", err)
+	}
+
+	originalNote, err := repo.GetNoteByID(ctx, note.ID, userID)
+	if err != nil {
+		t.Fatalf("failed to retrieve original note: %v", err)
+	}
+
+	if originalNote.Title != "Original title" {
+		t.Errorf("note title was unexpectedly changed: %q", originalNote.Title)
+	}
+
+	if originalNote.Content != "Original content" {
+		t.Errorf("note content was unexpectedly changed: %q", originalNote.Content)
+	}
+}
+
+func TestUpdateNoteThatDoesNotExistIntegration(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		defer cleanupCancel()
+
+		_, err := pool.Exec(
+			cleanupCtx,
+			`DELETE FROM users WHERE id = $1`,
+			userID,
+		)
+		if err != nil {
+			t.Errorf("failed to clean up test user: %v", err)
+		}
+
+		cancel()
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	_, err := repo.UpdateNote(
+		ctx,
+		999999999,
+		userID,
+		"Updated title",
+		"Updated content",
+	)
+
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("expected pgx.ErrNoRows, got %v", err)
 	}
 }
 

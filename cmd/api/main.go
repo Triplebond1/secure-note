@@ -93,10 +93,22 @@ func main() {
 
 	mux := http.NewServeMux()
 
+	/////////////////
+	//AUTH
+	////////////////
+
 	mux.HandleFunc("POST /register", userHandler.Register)
 	mux.HandleFunc("POST /login", authHandler.Login)
+
+	///////////////////
+	//NOTE PATH
+	//////////////////
+
 	mux.Handle("GET /notes", protected(secret, http.HandlerFunc(noteHandler.GetAllNotes)))
 	mux.Handle("POST /notes", protected(secret, http.HandlerFunc(noteHandler.CreateNote)))
+	mux.Handle("GET /notes/{id}", protected(secret, http.HandlerFunc(noteHandler.GetNoteByID)))
+	mux.Handle("PUT /notes/{id}", protected(secret, http.HandlerFunc(noteHandler.UpdateNote)))
+	mux.Handle("DELETE /notes/{id}", protected(secret, http.HandlerFunc(noteHandler.DeleteNote)))
 
 	mux.HandleFunc("POST /refresh", refreshHandler.Refresh)
 

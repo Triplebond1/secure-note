@@ -18,6 +18,16 @@ type NoteServiceInterface interface {
 		ctx context.Context,
 		noteID, userID int64,
 	) (Note, error)
+	UpdateNote(
+		ctx context.Context,
+		noteID, userID int64,
+		title, content string,
+	) (Note, error)
+
+	DeleteNote(
+		ctx context.Context,
+		noteID, userID int64,
+	) error
 }
 
 type NoteHandler struct {
@@ -154,4 +164,94 @@ func (h *NoteHandler) GetNoteByID(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+}
+
+type UpdateNoteRequest struct {
+	Title   string `json:"title"`
+	Content string `json:"content"`
+}
+
+func (h *NoteHandler) UpdateNote(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.getUserID(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	noteID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || noteID <= 0 {
+		http.Error(w, "invalid note ID", http.StatusBadRequest)
+		return
+	}
+
+	var req UpdateNoteRequest
+	if err := helpers.DecodeJSON(w, r, &req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	note, err := h.service.UpdateNote(
+		r.Context(),
+		noteID,
+		userID,
+		req.Title,
+		req.Content,
+	)
+
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidNoteID),
+			errors.Is(err, ErrInvalidUserID),
+			errors.Is(err, ErrInvalidTitle),
+			errors.Is(err, ErrInvalidContent):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+
+		case errors.Is(err, ErrNoteNotFound):
+			http.Error(w, "note not found", http.StatusNotFound)
+
+		default:
+			http.Error(w, "unable to update note", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	if err := json.NewEncoder(w).Encode(note); err != nil {
+		return
+	}
+}
+
+func (h *NoteHandler) DeleteNote(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.getUserID(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	noteID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || noteID <= 0 {
+		http.Error(w, "invalid note ID", http.StatusBadRequest)
+		return
+	}
+
+	err = h.service.DeleteNote(r.Context(), noteID, userID)
+
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidNoteID),
+			errors.Is(err, ErrInvalidUserID):
+			http.Error(w, "invalid request", http.StatusBadRequest)
+
+		case errors.Is(err, ErrNoteNotFound):
+			http.Error(w, "note not found", http.StatusNotFound)
+
+		default:
+			http.Error(w, "unable to delete note", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
