@@ -3,6 +3,7 @@ package notes
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -10,13 +11,16 @@ import (
 )
 
 type fakeNoteRepository struct {
-	notes      []Note
-	note       Note
-	createErr  error
-	getErr     error
-	getByIDErr error
-	updateErr  error
-	deleteErr  error
+	notes        []Note
+	note         Note
+	statusCode   int
+	replayed     bool
+	createErr    error
+	createIdmErr error
+	getErr       error
+	getByIDErr   error
+	updateErr    error
+	deleteErr    error
 }
 
 func (f *fakeNoteRepository) GetAllNotes(
@@ -40,6 +44,30 @@ func (f *fakeNoteRepository) CreateNote(
 		UserID:  userID,
 		Title:   title,
 		Content: content,
+	}, nil
+}
+
+func (f *fakeNoteRepository) CreateNoteIdempotent(
+	ctx context.Context,
+	userID int64,
+	title string, content string,
+	idempotencyKey string, requestHash string,
+) (IdempotencyResult, error) {
+	if f.createIdmErr != nil {
+		return IdempotencyResult{}, f.createIdmErr
+	}
+
+	var note = Note{
+		ID:      1,
+		UserID:  userID,
+		Title:   title,
+		Content: content,
+	}
+
+	return IdempotencyResult{
+		Note:       note,
+		StatusCode: f.statusCode,
+		Replayed:   f.replayed,
 	}, nil
 }
 
@@ -88,7 +116,7 @@ func (f *fakeNoteRepository) DeleteNote(
 
 func TestCreateNote_EmptyTitle(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	ctx := context.Background()
 
@@ -102,7 +130,7 @@ func TestCreateNote_EmptyTitle(t *testing.T) {
 
 func TestCreateNote_WhitespaceTitle(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	ctx := context.Background()
 
@@ -115,7 +143,7 @@ func TestCreateNote_WhitespaceTitle(t *testing.T) {
 
 func TestCreateNote_Success(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	ctx := context.Background()
 
@@ -140,7 +168,7 @@ func TestCreateNote_Success(t *testing.T) {
 
 func TestCreateNoteMaxLenValidity(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	ctx := context.Background()
 
@@ -156,7 +184,7 @@ func TestCreateNoteMaxLenValidity(t *testing.T) {
 
 func TestCreateNote_EmptyContent(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.CreateNote(
 		context.Background(), 1, "Valid title", "",
@@ -169,7 +197,7 @@ func TestCreateNote_EmptyContent(t *testing.T) {
 
 func TestCreateNote_ContentTooLong(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	content := strings.Repeat("a", 50001)
 
@@ -184,7 +212,7 @@ func TestCreateNote_ContentTooLong(t *testing.T) {
 
 func TestCreateNote_InvalidUserID(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.CreateNote(
 		context.Background(), 0, "Valid title", "Valid content",
@@ -201,7 +229,7 @@ func TestCreateNote_RepositoryError(t *testing.T) {
 	repo := &fakeNoteRepository{
 		createErr: expectedErr,
 	}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.CreateNote(
 		context.Background(), 1, "Valid title", "Valid content",
@@ -225,7 +253,7 @@ func TestGetAllNotes_Success(t *testing.T) {
 	repo := &fakeNoteRepository{
 		notes: expectedNotes,
 	}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	notes, err := service.GetAllNotes(context.Background(), 1)
 
@@ -244,7 +272,7 @@ func TestGetAllNotes_Success(t *testing.T) {
 
 func TestGetAllNotes_InvalidUserID(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.GetAllNotes(context.Background(), 0)
 
@@ -259,7 +287,7 @@ func TestGetAllNotes_RepositoryError(t *testing.T) {
 	repo := &fakeNoteRepository{
 		getErr: expectedErr,
 	}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.GetAllNotes(context.Background(), 1)
 
@@ -284,7 +312,7 @@ func TestGetNoteByID_Success(t *testing.T) {
 		},
 	}
 
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	ctx := context.Background()
 
@@ -312,7 +340,7 @@ func TestGetNoteByID_Success(t *testing.T) {
 
 func TestGetNoteByID_InvalidNoteID(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.GetNoteByID(context.Background(), 0, 1)
 
@@ -323,7 +351,7 @@ func TestGetNoteByID_InvalidNoteID(t *testing.T) {
 
 func TestGetNoteByID_InvalidUserID(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.GetNoteByID(context.Background(), 1, 0)
 
@@ -336,7 +364,7 @@ func TestGetNoteByID_NotFound(t *testing.T) {
 	repo := &fakeNoteRepository{
 		getByIDErr: pgx.ErrNoRows,
 	}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.GetNoteByID(context.Background(), 1, 1)
 
@@ -351,7 +379,7 @@ func TestGetNoteByID_RepositoryError(t *testing.T) {
 	repo := &fakeNoteRepository{
 		getByIDErr: expectedErr,
 	}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.GetNoteByID(context.Background(), 1, 1)
 
@@ -370,7 +398,7 @@ func TestGetNoteByID_RepositoryError(t *testing.T) {
 
 func TestUpdateNote_Success(t *testing.T) {
 	repo := &fakeNoteRepository{}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	note, err := service.UpdateNote(
 		context.Background(), 1, 1, "Updated title", "Updated content",
@@ -390,7 +418,7 @@ func TestUpdateNote_Success(t *testing.T) {
 }
 
 func TestUpdateNote_InvalidNoteID(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	_, err := service.UpdateNote(context.Background(), 0, 1, "Title", "Content")
 
@@ -400,7 +428,7 @@ func TestUpdateNote_InvalidNoteID(t *testing.T) {
 }
 
 func TestUpdateNote_InvalidUserID(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	_, err := service.UpdateNote(context.Background(), 1, 0, "Title", "Content")
 
@@ -410,7 +438,7 @@ func TestUpdateNote_InvalidUserID(t *testing.T) {
 }
 
 func TestUpdateNote_EmptyTitle(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	_, err := service.UpdateNote(context.Background(), 1, 1, "   ", "Content")
 
@@ -420,7 +448,7 @@ func TestUpdateNote_EmptyTitle(t *testing.T) {
 }
 
 func TestUpdateNote_TitleTooLong(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	title := strings.Repeat("a", 201)
 
@@ -432,7 +460,7 @@ func TestUpdateNote_TitleTooLong(t *testing.T) {
 }
 
 func TestUpdateNote_EmptyContent(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	_, err := service.UpdateNote(context.Background(), 1, 1, "Title", "   ")
 
@@ -442,7 +470,7 @@ func TestUpdateNote_EmptyContent(t *testing.T) {
 }
 
 func TestUpdateNote_ContentTooLong(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	content := strings.Repeat("a", 50001)
 
@@ -458,7 +486,7 @@ func TestUpdateNote_NotFound(t *testing.T) {
 		updateErr: pgx.ErrNoRows,
 	}
 
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.UpdateNote(context.Background(), 1, 1, "Title", "Content")
 
@@ -474,7 +502,7 @@ func TestUpdateNote_RepositoryError(t *testing.T) {
 		updateErr: expectedErr,
 	}
 
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	_, err := service.UpdateNote(context.Background(), 1, 1, "Title", "Content")
 
@@ -488,7 +516,7 @@ func TestUpdateNote_RepositoryError(t *testing.T) {
 /////////////////////////////////
 
 func TestDeleteNote_Success(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	err := service.DeleteNote(context.Background(), 1, 1)
 
@@ -498,7 +526,7 @@ func TestDeleteNote_Success(t *testing.T) {
 }
 
 func TestDeleteNote_InvalidNoteID(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	err := service.DeleteNote(context.Background(), 0, 1)
 
@@ -508,7 +536,7 @@ func TestDeleteNote_InvalidNoteID(t *testing.T) {
 }
 
 func TestDeleteNote_InvalidUserID(t *testing.T) {
-	service := NewNoteService(&fakeNoteRepository{})
+	service := NewNoteService(&fakeNoteRepository{}, slog.Default())
 
 	err := service.DeleteNote(context.Background(), 1, 0)
 
@@ -521,7 +549,7 @@ func TestDeleteNote_NotFound(t *testing.T) {
 	repo := &fakeNoteRepository{
 		deleteErr: pgx.ErrNoRows,
 	}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	err := service.DeleteNote(context.Background(), 1, 1)
 
@@ -536,7 +564,7 @@ func TestDeleteNote_RepositoryError(t *testing.T) {
 	repo := &fakeNoteRepository{
 		deleteErr: expectedErr,
 	}
-	service := NewNoteService(repo)
+	service := NewNoteService(repo, slog.Default())
 
 	err := service.DeleteNote(context.Background(), 1, 1)
 

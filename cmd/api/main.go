@@ -13,6 +13,7 @@ import (
 
 	"github.com/Triplebond1/secure-notes/internal/auth"
 	"github.com/Triplebond1/secure-notes/internal/config"
+	logger "github.com/Triplebond1/secure-notes/internal/loggger"
 	"github.com/Triplebond1/secure-notes/internal/notes"
 	"github.com/Triplebond1/secure-notes/internal/users"
 	"github.com/joho/godotenv"
@@ -63,6 +64,7 @@ func main() {
 	defer pool.Close()
 
 	secret := []byte(cfg.JWTSecret)
+	logger := logger.New()
 
 	//repositories
 	userRepo := users.NewPostgresRepository(pool)
@@ -72,7 +74,7 @@ func main() {
 	//services
 	userService := users.NewService(userRepo)
 	refreshService := auth.NewRefreshService(refreshRepo, secret)
-	noteService := notes.NewNoteService(noteRepo)
+	noteService := notes.NewNoteService(noteRepo, logger)
 
 	//handlers
 	userHandler := users.NewHandler(userService, secret)
@@ -106,6 +108,8 @@ func main() {
 
 	mux.Handle("GET /notes", protected(secret, http.HandlerFunc(noteHandler.GetAllNotes)))
 	mux.Handle("POST /notes", protected(secret, http.HandlerFunc(noteHandler.CreateNote)))
+	mux.Handle("POST /notes/idempotent", protected(secret, http.HandlerFunc(noteHandler.CreateNoteIdempotent)))
+
 	mux.Handle("GET /notes/{id}", protected(secret, http.HandlerFunc(noteHandler.GetNoteByID)))
 	mux.Handle("PUT /notes/{id}", protected(secret, http.HandlerFunc(noteHandler.UpdateNote)))
 	mux.Handle("DELETE /notes/{id}", protected(secret, http.HandlerFunc(noteHandler.DeleteNote)))

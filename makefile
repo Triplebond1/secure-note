@@ -6,6 +6,11 @@ MIGRATIONS_PATH := ./migrations
 migrate-version:
 	$(MIGRATE) -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" version
 
+.PHONY: migrate-version-test
+
+migrate-version-test:
+	$(MIGRATE) -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL_TEST)" version
+
 .PHONY: migrate-up migrate-down
 
 migrate-up:
@@ -13,6 +18,14 @@ migrate-up:
 
 migrate-down:
 	$(MIGRATE) -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" down 1
+
+.PHONY: migrate-up-test migrate-down-test
+
+migrate-up-test:
+	$(MIGRATE) -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL_TEST)" up
+
+migrate-down-test:
+	$(MIGRATE) -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL_TEST)" down 1
 
 
 .PHONY: migrate-create
@@ -60,3 +73,9 @@ clean:
 
 dir-database:
 	psql "$(DATABASE_URL)"
+
+
+.PHONY: dir-database-test
+
+dir-database-test:
+	psql "$(DATABASE_URL_TEST)"

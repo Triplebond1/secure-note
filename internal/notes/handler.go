@@ -6,18 +6,25 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Triplebond1/secure-notes/internal/auth"
-	"github.com/Triplebond1/secure-notes/internal/helpers"
 )
 
 type NoteServiceInterface interface {
 	CreateNote(ctx context.Context, userID int64, title, content string) (Note, error)
+	CreateNoteIdempotent(
+		ctx context.Context,
+		userID int64,
+		title, content string,
+		idempotencyKey string,
+	) (IdempotencyResult, error)
 	GetAllNotes(ctx context.Context, userID int64) ([]Note, error)
 	GetNoteByID(
 		ctx context.Context,
 		noteID, userID int64,
 	) (Note, error)
+
 	UpdateNote(
 		ctx context.Context,
 		noteID, userID int64,
@@ -69,7 +76,7 @@ func (h *NoteHandler) CreateNote(w http.ResponseWriter, r *http.Request) {
 
 	var req CreateNoteRequest
 
-	err = helpers.DecodeJSON(w, r, &req)
+	err = DecodeJSON(w, r, &req)
 
 	if err != nil {
 		http.Error(w, "unable to decode json", http.StatusBadRequest)
@@ -98,6 +105,64 @@ func (h *NoteHandler) CreateNote(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+}
+
+func (h *NoteHandler) CreateNoteIdempotent(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.getUserID(r)
+
+	if err != nil {
+		http.Error(w, "unable to get user", http.StatusUnauthorized)
+		return
+	}
+
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+
+	if strings.TrimSpace(idempotencyKey) == "" {
+		http.Error(w, "Idempotency-Key header is required", http.StatusBadRequest)
+		return
+	}
+	var req CreateNoteRequest
+
+	err = DecodeJSON(w, r, &req)
+
+	if err != nil {
+		http.Error(w, "unable to decode json", http.StatusBadRequest)
+		return
+	}
+
+	result, err := h.service.CreateNoteIdempotent(
+		r.Context(),
+		userID,
+		req.Title,
+		req.Content,
+		idempotencyKey,
+	)
+
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidUserID),
+			errors.Is(err, ErrInvalidTitle),
+			errors.Is(err, ErrInvalidContent),
+			errors.Is(err, ErrInvalidIdempotentKey):
+			http.Error(w, "invalid note data", http.StatusBadRequest)
+
+		case errors.Is(err, ErrIdempotencyKeyConflict):
+			http.Error(w, "idempotency key already used with different request",
+				http.StatusConflict)
+
+		default:
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(result.StatusCode)
+
+	if err := json.NewEncoder(w).Encode(result.Note); err != nil {
+		return
+	}
+
 }
 
 func (h *NoteHandler) GetAllNotes(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +250,7 @@ func (h *NoteHandler) UpdateNote(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UpdateNoteRequest
-	if err := helpers.DecodeJSON(w, r, &req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}

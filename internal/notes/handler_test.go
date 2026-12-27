@@ -13,13 +13,16 @@ import (
 )
 
 type fakeServiceInterface struct {
-	notes      []Note
-	note       Note
-	createErr  error
-	getErr     error
-	getByIDErr error
-	updateErr  error
-	deleteErr  error
+	notes        []Note
+	note         Note
+	statusCode   int
+	replayed     bool
+	createErr    error
+	createIdmErr error
+	getErr       error
+	getByIDErr   error
+	updateErr    error
+	deleteErr    error
 }
 
 func (n *fakeServiceInterface) CreateNote(
@@ -35,6 +38,30 @@ func (n *fakeServiceInterface) CreateNote(
 		Content: content,
 	}, nil
 
+}
+
+func (n *fakeServiceInterface) CreateNoteIdempotent(
+	ctx context.Context,
+	userID int64,
+	title string, content string,
+	idempotencyKey string,
+) (IdempotencyResult, error) {
+	if n.createIdmErr != nil {
+		return IdempotencyResult{}, n.createIdmErr
+	}
+
+	var note = Note{
+		ID:      1,
+		UserID:  userID,
+		Title:   title,
+		Content: content,
+	}
+
+	return IdempotencyResult{
+		Note:       note,
+		StatusCode: n.statusCode,
+		Replayed:   n.replayed,
+	}, nil
 }
 
 func (n *fakeServiceInterface) GetAllNotes(ctx context.Context, userID int64) ([]Note, error) {

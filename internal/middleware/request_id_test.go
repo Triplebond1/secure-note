@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,7 +25,9 @@ func TestRequestIDMiddleware(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	handler := RequestIDMiddleware(next)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	handler := RequestIDMiddleware(next, logger)
 
 	req := httptest.NewRequest(http.MethodGet, "/notes", nil)
 	rec := httptest.NewRecorder()

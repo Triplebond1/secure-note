@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -34,25 +35,25 @@ func setupTestRepository(t *testing.T) (*pgxpool.Pool, int64, context.Context, c
 		t.Fatalf("unable to connect to database: %v", err)
 	}
 
-	// _, err = pool.Exec(
-	// 	ctx,
-	// 	`DELETE FROM users WHERE email = $1`,
-	// 	"note-integration-test1@example.com",
-	// )
+	_, err = pool.Exec(
+		ctx,
+		`DELETE FROM users WHERE email = $1`,
+		"note-integration-test1@example.com",
+	)
 
-	// if err != nil {
-	// 	t.Fatalf("unable to delete user %s", err)
-	// }
+	if err != nil {
+		t.Fatalf("unable to delete user %s", err)
+	}
 
-	// _, err = pool.Exec(
-	// 	ctx,
-	// 	`DELETE FROM users WHERE email = $1`,
-	// 	"note-integration-test@example.com",
-	// )
+	_, err = pool.Exec(
+		ctx,
+		`DELETE FROM users WHERE email = $1`,
+		"note-integration-test@example.com",
+	)
 
-	// if err != nil {
-	// 	t.Fatalf("unable to delete user %s", err)
-	// }
+	if err != nil {
+		t.Fatalf("unable to delete user %s", err)
+	}
 
 	password := "password123"
 
@@ -675,6 +676,7 @@ func TestUpdateNoteByAnotherUserIntegration(t *testing.T) {
 }
 
 func TestUpdateNoteThatDoesNotExistIntegration(t *testing.T) {
+
 	pool, userID, ctx, cancel := setupTestRepository(t)
 
 	t.Cleanup(func() {
@@ -713,3 +715,234 @@ func TestUpdateNoteThatDoesNotExistIntegration(t *testing.T) {
 }
 
 //go test ./internal/notes -run TestCreateNoteIntegration -v
+
+func TestCreateNoteIdempotent(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		defer cleanupCancel()
+
+		_, err := pool.Exec(
+			cleanupCtx,
+			`DELETE FROM users WHERE id = $1`,
+			userID,
+		)
+		if err != nil {
+			t.Errorf("failed to clean up test user: %v", err)
+		}
+
+		cancel()
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	title := "My first idempotent note"
+	content := "Testing safe retries"
+	key := "test-idempotency-key-001"
+	requestHash := GenerateRequestHash(title, content)
+
+	t.Run("first request creates note", func(t *testing.T) {
+		result, err := repo.CreateNoteIdempotent(
+			ctx, userID, title, content, key, requestHash,
+		)
+		if err != nil {
+			t.Fatalf("first request failed: %v", err)
+		}
+
+		if result.Replayed {
+			t.Fatal("expected first request not to be a replay")
+		}
+
+		if result.StatusCode != http.StatusCreated {
+			t.Fatalf("expected status 201, got %d", result.StatusCode)
+		}
+
+		if result.Note.ID == 0 {
+			t.Fatal("expected a valid note ID")
+		}
+	})
+
+	t.Run("same request replays original response", func(t *testing.T) {
+		result, err := repo.CreateNoteIdempotent(
+			ctx, userID, title, content, key, requestHash,
+		)
+		if err != nil {
+			t.Fatalf("replay request failed: %v", err)
+		}
+
+		if !result.Replayed {
+			t.Fatal("expected request to be a replay")
+		}
+
+		if result.StatusCode != http.StatusCreated {
+			t.Fatalf("expected status 201, got %d", result.StatusCode)
+		}
+
+		if result.Note.ID == 0 {
+			t.Fatal("expected original note ID")
+		}
+
+		if result.Note.Title != title || result.Note.Content != content {
+			t.Fatal("replayed response does not match original note")
+		}
+	})
+
+	t.Run("same key with different payload returns conflict", func(t *testing.T) {
+		differentTitle := "A different note"
+		differentContent := "Different content"
+		differentHash := GenerateRequestHash(
+			differentTitle, differentContent,
+		)
+
+		_, err := repo.CreateNoteIdempotent(
+			ctx,
+			userID,
+			differentTitle,
+			differentContent,
+			key,
+			differentHash,
+		)
+
+		if !errors.Is(err, ErrIdempotencyKeyConflict) {
+			t.Fatalf(
+				"expected ErrIdempotencyKeyConflict, got %v",
+				err,
+			)
+		}
+	})
+
+	// Verify that only one note was created across all three requests.
+	var count int
+	err := pool.QueryRow(
+		ctx,
+		`SELECT COUNT(*) FROM notes WHERE user_id = $1 AND title = $2`,
+		userID,
+		title,
+	).Scan(&count)
+
+	if err != nil {
+		t.Fatalf("failed to count notes: %v", err)
+	}
+
+	if count != 1 {
+		t.Fatalf("expected exactly 1 note, got %d", count)
+	}
+}
+
+func TestCreateNoteIdempotentConcurrent(t *testing.T) {
+	pool, userID, ctx, cancel := setupTestRepository(t)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		defer cleanupCancel()
+
+		_, err := pool.Exec(
+			cleanupCtx,
+			`DELETE FROM users WHERE id = $1`,
+			userID,
+		)
+		if err != nil {
+			t.Errorf("failed to clean up test user: %v", err)
+		}
+
+		cancel()
+		pool.Close()
+	})
+
+	repo := NewPostgresNoteRepository(pool)
+
+	title := "Concurrent note"
+	content := "Testing concurrent idempotency"
+	key := "concurrent-key-001"
+	requestHash := GenerateRequestHash(title, content)
+
+	const workers = 2
+
+	type result struct {
+		res IdempotencyResult
+		err error
+	}
+
+	results := make(chan result, workers)
+	start := make(chan struct{})
+
+	for i := 0; i < workers; i++ {
+		go func() {
+			<-start
+
+			res, err := repo.CreateNoteIdempotent(
+				ctx,
+				userID,
+				title,
+				content,
+				key,
+				requestHash,
+			)
+
+			results <- result{
+				res: res,
+				err: err,
+			}
+		}()
+	}
+
+	// Release both requests simultaneously.
+	close(start)
+
+	var firstResult IdempotencyResult
+
+	for i := 0; i < workers; i++ {
+		got := <-results
+
+		if got.err != nil {
+			t.Fatalf("concurrent request failed: %v", got.err)
+		}
+
+		if got.res.Note.ID == 0 {
+			t.Fatal("expected a valid note ID")
+		}
+
+		if i == 0 {
+			firstResult = got.res
+			continue
+		}
+
+		if got.res.Note.ID != firstResult.Note.ID {
+			t.Fatalf(
+				"expected same note ID, got %d and %d",
+				firstResult.Note.ID,
+				got.res.Note.ID,
+			)
+		}
+
+		if got.res.Note.Title != firstResult.Note.Title {
+			t.Fatal("concurrent requests returned different notes")
+		}
+	}
+
+	// Exactly one request should have created the note.
+	var count int
+
+	err := pool.QueryRow(
+		ctx,
+		`SELECT COUNT(*) FROM notes WHERE user_id = $1 AND title = $2`,
+		userID,
+		title,
+	).Scan(&count)
+
+	if err != nil {
+		t.Fatalf("failed to count notes: %v", err)
+	}
+
+	if count != 1 {
+		t.Fatalf("expected exactly 1 note, got %d", count)
+	}
+}

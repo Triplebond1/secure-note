@@ -11,6 +11,13 @@ type NoteRepository interface {
 		title, content string,
 	) (Note, error)
 
+	CreateNoteIdempotent(
+		ctx context.Context,
+		userID int64,
+		title string, content string,
+		idempotencyKey string, requestHash string,
+	) (IdempotencyResult, error)
+
 	GetNoteByID(ctx context.Context, noteID, userID int64) (Note, error)
 
 	UpdateNote(
